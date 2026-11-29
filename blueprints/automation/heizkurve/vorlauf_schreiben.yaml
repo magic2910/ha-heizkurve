@@ -86,19 +86,27 @@ blueprint:
       input:
         mode_select:
           name: Select der Heizkreis-Funktion
-          description: Rotex HPSU select.hpsu_can_hk_funktion. Leer lassen, wenn nicht nötig.
+          description: >
+            Rotex HPSU: Select "HK-Funktion" (Daikin Heat Pump Control) oder
+            select.hpsu_can_hk_funktion (bisheriges ESPHome). Leer lassen, wenn
+            nicht nötig.
           default: []
           selector:
             entity:
               domain: select
         mode_on_option:
           name: Option beim Aktivieren
+          description: >
+            Anzeigename oder Optionsschlüssel. "Fest" passt zu beiden Rotex-Varianten
+            (wird bei Daikin Heat Pump Control automatisch zu "fixed").
           default: Fest
           selector:
             text:
         mode_off_option:
           name: Option beim Deaktivieren
-          description: Leer lassen, um nichts zurückzustellen.
+          description: >
+            Leer lassen, um nichts zurückzustellen. "Witterungsgeführt" wird bei
+            Daikin Heat Pump Control automatisch zu "weather_dependent".
           default: Witterungsgeführt
           selector:
             text:
@@ -141,7 +149,11 @@ blueprint:
                   domain: binary_sensor
         operating_mode_select:
           name: Select der Betriebsart
-          description: Rotex HPSU select.hpsu_can_betriebsmodus.
+          description: >
+            Rotex HPSU: Select "Betriebsmodus" (Daikin Heat Pump Control) oder
+            select.hpsu_can_betriebsmodus (bisheriges ESPHome).
+            "Heizen" und "Sommer" werden bei Daikin Heat Pump Control
+            automatisch zu "heating" und "summer"
           default: []
           selector:
             entity:
@@ -195,6 +207,16 @@ variables:
   summer_option: !input summer_option
   targets: !input targets
   start_delay: !input start_delay
+  # Deutsche Anzeigenamen -> Optionsschlüssel (Daikin Heat Pump Control). Ein Select,
+  # das den Namen selbst als Option hat (bisheriges ESPHome), bekommt ihn unverändert.
+  option_aliases:
+    Fest: fixed
+    Witterungsgeführt: weather_dependent
+    Heizen: heating
+    Sommer: summer
+    Absenken: lowering
+    Bereitschaft: standby
+    Kühlen: cooling
 
 actions:
   # Nach dem HA-Start warten, bis alle Quellen da sind und der Sollwert ruhig ist.
@@ -211,6 +233,23 @@ actions:
       # Bei Verbindungsabbrüchen zur Wärmepumpe (unavailable/unknown) wird nichts geschrieben.
       mode_select_ok: "{{ mode_select | length == 0 or has_value(mode_select) }}"
       targets_ok: "{{ targets | reject('has_value') | list | length == 0 }}"
+      mode_options: >
+        {{ (state_attr(mode_select, 'options') or []) if mode_select | length > 0 else [] }}
+      mode_on: >
+        {{ mode_on_option if mode_on_option in mode_options or mode_options | length == 0
+           else option_aliases.get(mode_on_option, mode_on_option) }}
+      mode_off: >
+        {{ mode_off_option if mode_off_option in mode_options or mode_options | length == 0
+           else option_aliases.get(mode_off_option, mode_off_option) }}
+      op_options: >
+        {{ (state_attr(operating_mode_select, 'options') or [])
+           if operating_mode_select | length > 0 else [] }}
+      op_heating: >
+        {{ heating_option if heating_option in op_options or op_options | length == 0
+           else option_aliases.get(heating_option, heating_option) }}
+      op_summer: >
+        {{ summer_option if summer_option in op_options or op_options | length == 0
+           else option_aliases.get(summer_option, summer_option) }}
   - choose:
       # Störung: Nachricht senden (schreibt nichts)
       - conditions:
@@ -239,13 +278,13 @@ actions:
             value_template: >
               {{ mode_select | length > 0 and mode_off_option | length > 0
                  and has_value(mode_select)
-                 and not is_state(mode_select, mode_off_option) }}
+                 and not is_state(mode_select, mode_off) }}
         sequence:
           - action: select.select_option
             target:
               entity_id: "{{ mode_select }}"
             data:
-              option: "{{ mode_off_option }}"
+              option: "{{ mode_off }}"
 
       # Heizgrenze: Betriebsart nach Heizbedarf
       - conditions:
@@ -258,7 +297,7 @@ actions:
         sequence:
           - variables:
               wanted: >
-                {{ heating_option if is_state(heating_demand, 'on') else summer_option }}
+                {{ op_heating if is_state(heating_demand, 'on') else op_summer }}
           - if:
               - condition: template
                 value_template: "{{ not is_state(operating_mode_select, wanted) }}"
@@ -280,13 +319,15 @@ actions:
               - condition: template
                 value_template: >
                   {{ mode_select | length > 0 and mode_on_option | length > 0
-                     and not is_state(mode_select, mode_on_option) }}
+                     and not is_state(mode_select, mode_on) }}
             then:
               - action: select.select_option
                 target:
                   entity_id: "{{ mode_select }}"
                 data:
-                  option: "{{ mode_on_option }}"
+                  option: "{{ mode_on }}"
+                # Ein Fehler hier darf das Schreiben des Sollwerts nicht verhindern.
+                continue_on_error: true
           - repeat:
               for_each: !input targets
               sequence:
@@ -301,8 +342,13 @@ actions:
                         {{ not is_number(current)
                            or ((value - current | float) | abs | round(2)) >= min_change }}
                   then:
+                    # Neuere Integrationen (z. B. Daikin Heat Pump Control) melden
+                    # einen Fehler, wenn die Wärmepumpe den Wert nicht bestätigt.
+                    # Dann trotzdem die übrigen Ziele schreiben; der Fehler steht im
+                    # Trace und im Log, in der nächsten Stunde wird erneut geschrieben.
                     - action: number.set_value
                       target:
                         entity_id: "{{ repeat.item }}"
                       data:
                         value: "{{ value }}"
+                      continue_on_error: true

@@ -47,6 +47,8 @@ from .const import (
     FORECAST_INTERVAL,
     FORECAST_RETRY_INTERVAL,
     INTEGRAL_INTERVAL,
+    MODE_DEFROST_ALIASES,
+    MODE_DHW_ALIASES,
     PARAM_DEFAULTS,
     STARTS_WINDOW,
     STORAGE_VERSION,
@@ -403,7 +405,7 @@ class HeizkurveCoordinator(DataUpdateCoordinator[HeizkurveData]):
             return False
         mode = self.hass.states.get(self.conf.get(CONF_MODE) or "")
         dhw = self.conf.get(CONF_MODE_DHW) or DEFAULT_MODE_DHW
-        if mode is not None and mode.state == dhw:
+        if mode is not None and (mode.state == dhw or mode.state in MODE_DHW_ALIASES):
             return False
         valve = self._float(self.conf.get(CONF_DHW_VALVE))
         return not (valve is not None and valve > DHW_VALVE_THRESHOLD)
@@ -411,7 +413,9 @@ class HeizkurveCoordinator(DataUpdateCoordinator[HeizkurveData]):
     def _defrosting(self) -> bool:
         mode = self.hass.states.get(self.conf.get(CONF_MODE) or "")
         value = self.conf.get(CONF_MODE_DEFROST) or DEFAULT_MODE_DEFROST
-        return mode is not None and mode.state == value
+        return mode is not None and (
+            mode.state == value or mode.state in MODE_DEFROST_ALIASES
+        )
 
     # ----- the calculation -----
 

@@ -207,6 +207,9 @@ async def test_cycling_lock_and_dhw_excluded(
 
     await cycle(5, mode="Warmwasserbereitung")
     assert hass.states.get(starts).state == "0"
+    # State key of Daikin Heat Pump Control counts without changing the options.
+    await cycle(5, mode="hot_water")
+    assert hass.states.get(starts).state == "0"
     # End of a hot water run: mode already "Bereitschaft", valve still on DHW.
     hass.states.async_set("sensor.bpv", "100")
     await cycle(1, mode="Bereitschaft")
@@ -390,8 +393,13 @@ async def test_options_flow_can_remove_a_source(hass: HomeAssistant, full_entry)
     assert float(state.state) == round(23 + 0.3 * 12.3 - 0.5, 1)
 
 
+@pytest.mark.parametrize(
+    ("heating", "defrost"),
+    [("Heizen", "Abtauen"), ("heating", "defrosting")],
+    ids=["esphome_labels", "daikin_keys"],
+)
 async def test_defrost_and_restart_are_no_starts(
-    hass: HomeAssistant, full_entry, hass_storage, freezer
+    hass: HomeAssistant, full_entry, hass_storage, freezer, heating, defrost
 ) -> None:
     # A run was going on before the restart and was saved a minute ago.
     now = dt_util.utcnow()
@@ -417,14 +425,14 @@ async def test_defrost_and_restart_are_no_starts(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
-    await step(1, "off", "Heizen")
-    await step(0.5, "off", "Abtauen")
-    await step(1.5, "on", "Abtauen")
-    await step(1, "off", "Abtauen")
-    await step(2, "off", "Heizen")
-    await step(2, "off", "Heizen")
-    await step(2, "off", "Heizen")  # 6 min off, but within the defrost grace
-    await step(1, "on", "Heizen")
+    await step(1, "off", heating)
+    await step(0.5, "off", defrost)
+    await step(1.5, "on", defrost)
+    await step(1, "off", defrost)
+    await step(2, "off", heating)
+    await step(2, "off", heating)
+    await step(2, "off", heating)  # 6 min off, but within the defrost grace
+    await step(1, "on", heating)
     assert hass.states.get(starts).state == "1"
 
 
