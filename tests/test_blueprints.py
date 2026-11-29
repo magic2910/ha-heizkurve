@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
@@ -372,3 +373,115 @@ async def test_overheat_blueprint_other_lock_and_missing_data(
     await _tick(hass, freezer, 11)
     assert selects[-1].data["option"] == "Aus"
     assert "nicht verfügbar" in notify[-1].data["message"]
+
+
+DAIKIN_HK_OPTIONS = {"options": ["weather_dependent", "fixed"]}
+DAIKIN_MODE_OPTIONS = {"options": ["standby", "heating", "lowering", "summer"]}
+
+
+async def test_write_blueprint_daikin_option_keys(hass: HomeAssistant) -> None:
+    """Default German options map to the option keys of Daikin Heat Pump Control."""
+    _heat_pump(hass)
+    hass.states.async_set("select.hk_funktion", "weather_dependent", DAIKIN_HK_OPTIONS)
+    hass.states.async_set("select.betriebsmodus", "heating", DAIKIN_MODE_OPTIONS)
+    selects = async_mock_service(hass, "select", "select_option")
+    async_mock_service(hass, "number", "set_value")
+    await _setup(hass, "vorlauf_schreiben.yaml", WRITE_INPUTS)
+
+    hass.states.async_set("switch.heizkurve_active", "on")
+    await hass.async_block_till_done()
+    assert [c.data["option"] for c in selects] == ["fixed"]
+
+    # Already "fixed": not written again.
+    hass.states.async_set("select.hk_funktion", "fixed", DAIKIN_HK_OPTIONS)
+    hass.states.async_set("switch.heizkurve_active", "off")
+    await hass.async_block_till_done()
+    assert selects[-1].data["option"] == "weather_dependent"
+    hass.states.async_set("select.hk_funktion", "fixed", DAIKIN_HK_OPTIONS)
+    selects.clear()
+    hass.states.async_set("switch.heizkurve_active", "on")
+    await hass.async_block_till_done()
+    assert selects == []
+
+    hass.states.async_set("binary_sensor.heizkurve_heating_demand", "off")
+    await hass.async_block_till_done()
+    assert selects[-1].data == {"entity_id": ["select.betriebsmodus"], "option": "summer"}
+    hass.states.async_set("select.betriebsmodus", "summer", DAIKIN_MODE_OPTIONS)
+    hass.states.async_set("binary_sensor.heizkurve_heating_demand", "on")
+    await hass.async_block_till_done()
+    assert selects[-1].data == {"entity_id": ["select.betriebsmodus"], "option": "heating"}
+
+
+async def test_write_blueprint_continues_after_failed_write(hass: HomeAssistant) -> None:
+    """A write the heat pump does not confirm does not stop the other targets."""
+    _heat_pump(hass)
+    hass.states.async_set("select.hk_funktion", "Fest")
+    written: list[str] = []
+
+    async def set_value(call) -> None:
+        written.append(call.data["entity_id"][0])
+        if call.data["entity_id"][0] == "number.vl_nacht":
+            raise HomeAssistantError("write not confirmed")
+
+    hass.services.async_register("number", "set_value", set_value)
+    hass.states.async_set("number.vl_tag", "25.0", {"min": 20, "max": 90})
+    hass.states.async_set("number.vl_extra", "25.0", {"min": 20, "max": 90})
+    await _setup(hass, "vorlauf_schreiben.yaml", WRITE_INPUTS)
+
+    hass.states.async_set("switch.heizkurve_active", "on")
+    await hass.async_block_till_done()
+    assert written == ["number.vl_tag", "number.vl_nacht", "number.vl_extra"]
+
+
+async def test_lock_blueprint_with_switch(hass: HomeAssistant) -> None:
+    hass.states.async_set("binary_sensor.heizkurve_cycling_lock", "off")
+    hass.states.async_set("switch.raumthermostat", "off")
+    on = async_mock_service(hass, "switch", "turn_on")
+    off = async_mock_service(hass, "switch", "turn_off")
+    selects = async_mock_service(hass, "select", "select_option")
+    await _setup(
+        hass,
+        "taktsperre.yaml",
+        {
+            "lock_sensor": "binary_sensor.heizkurve_cycling_lock",
+            "target_select": "switch.raumthermostat",
+        },
+    )
+    hass.states.async_set(
+        "binary_sensor.heizkurve_cycling_lock",
+        "on",
+        {"starts_60min": 3, "ende": "2026-10-12T12:00:00+00:00"},
+    )
+    await hass.async_block_till_done()
+    assert [c.data["entity_id"] for c in on] == [["switch.raumthermostat"]]
+
+    hass.states.async_set("switch.raumthermostat", "on")
+    hass.states.async_set("binary_sensor.heizkurve_cycling_lock", "off")
+    await hass.async_block_till_done()
+    assert [c.data["entity_id"] for c in off] == [["switch.raumthermostat"]]
+    assert selects == []
+
+
+async def test_overheat_blueprint_with_switch(hass: HomeAssistant, freezer) -> None:
+    _rooms(hass, "22.6")
+    hass.states.async_set("input_number.soll", "22.5")
+    hass.states.async_set("number.komfortband", "1.0")
+    hass.states.async_set("switch.raumthermostat", "off")
+    on = async_mock_service(hass, "switch", "turn_on")
+    off = async_mock_service(hass, "switch", "turn_off")
+    async_mock_service(hass, "notify", "phone")
+    await _setup(
+        hass,
+        "uebertemperatur_sperre.yaml",
+        {**SPERRE_INPUTS, "target_select": "switch.raumthermostat", "min_lock": 0},
+    )
+
+    _rooms(hass, "23.6")
+    await hass.async_block_till_done()
+    assert len(on) == 1 and off == []
+    hass.states.async_set("switch.raumthermostat", "on")
+    await hass.async_block_till_done()
+
+    _rooms(hass, "22.4")
+    await hass.async_block_till_done()
+    assert len(on) == 1 and len(off) == 1

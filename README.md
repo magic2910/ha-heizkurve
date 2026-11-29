@@ -47,7 +47,7 @@ Der Dialog hat drei Schritte. Nur die Außentemperatur ist Pflicht. Fehlt ein op
 | Wettervorhersage | nein | jede `weather`-Entität mit stündlicher Vorhersage; mehrere in Reihenfolge als Fallback | keine Vorhersage, effektive = gemessene Außentemperatur; Heizbedarf nach aktueller Außentemperatur |
 | PV-Prognose | nein | Helios Forecast: der Sensor "Power now" einer Anlage, z. B. `sensor.dach_pv_anlage_power_now` (Attribut `forecast` mit 15-Minuten-Werten in Watt) | kein Solarabzug |
 | Kompressorstatus | nein | Binary-Sensor der Wärmepumpe | keine Taktsperre, keine Starts und Laufzeit |
-| Betriebsart | nein | Sensor oder Select der Wärmepumpe mit eigenen Werten für Warmwasser (Standard "Warmwasserbereitung") und Abtauen (Standard "Abtauen") | Warmwasser-Läufe und Wiederanläufe nach dem Abtauen zählen als Starts |
+| Betriebsart | nein | Sensor oder Select der Wärmepumpe mit eigenen Werten für Warmwasser (Standard "Warmwasserbereitung") und Abtauen (Standard "Abtauen"); "hot_water"/"Warmwasserbereitung" und "defrosting"/"Abtauen" werden immer zusätzlich erkannt | Warmwasser-Läufe und Wiederanläufe nach dem Abtauen zählen als Starts |
 | Warmwasser-Ventil | nein | Stellung des 3-Wege-Ventils, Sensor mit Einheit %, über 50 = Warmwasser (andere Einheiten lehnt die Einrichtung ab) | Warmwasser wird nur über die Betriebsart erkannt |
 | Wärmemengenzähler | nein | Energiesensor der Wärmepumpe oder externer Wärmemengenzähler | keine Wärme pro Tag, keine kWh je Heizgradtag |
 | Vergleichskurve | nein | jeder Vorlauf-Sensor, z. B. die Kurve der Wärmepumpe selbst | kein Differenz-Sensor |
@@ -65,7 +65,7 @@ Keine davon ist Pflicht. Je mehr Eingänge belegt sind, desto genauer und voraus
 | Wettervorhersage | [OpenWeatherMap](https://www.home-assistant.io/integrations/openweathermap/) (in HA enthalten) | braucht einen kostenlosen API-Schlüssel |
 | Außentemperatur | [Homematic(IP) Local](https://github.com/SukramJ/homematicip_local) (HACS), [Ecowitt](https://www.home-assistant.io/integrations/ecowitt/), [Netatmo](https://www.home-assistant.io/integrations/netatmo/) | eine eigene Wetterstation im Schatten ist genauer als der Außenfühler der Wärmepumpe |
 | Raumtemperatur | [Homematic(IP) Local](https://github.com/SukramJ/homematicip_local) (HACS), [ZHA](https://www.home-assistant.io/integrations/zha/), [Zigbee2MQTT](https://www.zigbee2mqtt.io/), [tado](https://www.home-assistant.io/integrations/tado/) | mehrere Räume eintragen; Räume mit Kamin oder starker Sonne besser weglassen |
-| Anbindung der Wärmepumpe | [ESPHome](https://www.home-assistant.io/integrations/esphome/), z. B. mit einer HPSU-CAN-Firmware für Rotex/Daikin | liefert Kompressorstatus, Betriebsart, Wärmemenge und die `number`-Entitäten, in die der Blueprint schreibt |
+| Anbindung der Wärmepumpe | [Daikin Heat Pump Control](https://github.com/wrfz/daikin-heat-pump-control) oder [ESPHome](https://www.home-assistant.io/integrations/esphome/) mit einer HPSU-CAN-Firmware für Rotex/Daikin | liefert Kompressorstatus, Betriebsart, Wärmemenge und die `number`-Entitäten, in die der Blueprint schreibt |
 
 ## Die Formel
 
@@ -188,26 +188,26 @@ Schreibt stündlich den Sollwert in eine oder mehrere `number`-Entitäten, nur s
 **Taktsperre an Wärmepumpe**
 [![Blueprint importieren](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmagic2910%2Fha-heizkurve%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fheizkurve%2Ftaktsperre.yaml)
 
-Setzt während einer Taktsperre ein Select auf die Sperr-Option und danach zurück, optional mit Nachricht.
+Setzt während einer Taktsperre ein Select auf die Sperr-Option bzw. schaltet einen Schalter ein und danach zurück, optional mit Nachricht.
 
 **Übertemperatur-Sperre an Wärmepumpe (optional)**
 [![Blueprint importieren](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmagic2910%2Fha-heizkurve%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fheizkurve%2Fuebertemperatur_sperre.yaml)
 
-Pausiert die Heizung, wenn es im Haus zu warm ist, etwa an sonnigen Tagen. Liegt der Raum länger als die Verzögerung über Soll + Komfortband, stellt der Blueprint ein Select auf die Sperr-Option (Rotex: Raumthermostat "An"). Fällt der Raum unter Soll + Freigabe-Offset und ist die Mindest-Sperrdauer um, stellt er zurück. Unabhängig vom Schalter "Aktiv" nutzbar, auch ohne die Integration.
+Pausiert die Heizung, wenn es im Haus zu warm ist, etwa an sonnigen Tagen. Liegt der Raum länger als die Verzögerung über Soll + Komfortband, stellt der Blueprint ein Select auf die Sperr-Option oder schaltet einen Schalter ein (Rotex: Raumthermostat an). Fällt der Raum unter Soll + Freigabe-Offset und ist die Mindest-Sperrdauer um, stellt er zurück. Unabhängig vom Schalter "Aktiv" nutzbar, auch ohne die Integration.
 
 | Eingang | Bedeutung | Standard |
 | --- | --- | --- |
 | Raumtemperatur | Sensor mit °C als Zustand, z. B. "Raumtemperatur" der Integration oder ein Mittelwert-Helfer | – |
 | Solltemperatur | input_number, number oder sensor mit °C als Zustand, z. B. die Ziel-Entität der Integration | – |
 | Komfortband | Entität mit K als Zustand (z. B. Zahl "Komfortband" der Integration) oder fester Wert | 0,5 K (fest) |
-| Select an der Wärmepumpe, Optionen | Select, das die Wärmeanforderung sperrt | An / Aus |
+| Select oder Schalter an der Wärmepumpe, Optionen | Select oder Schalter, der die Wärmeanforderung sperrt; Optionen nur für ein Select | An / Aus |
 | Freigabe-Offset zum Soll | freigegeben wird unter Soll + Offset; 0 = beim Soll, negativ = später; höchstens Komfortband − 0,1 K | 0 K |
 | Verzögerung bis zur Sperre | so lange muss der Raum über Soll + Komfortband liegen | 15 min |
 | Mindest-Sperrdauer | frühestens danach wird freigegeben | 60 min |
 | Andere Sperre (optional) | Binary-Sensor, z. B. "Taktsperre"; solange er an ist, gibt dieser Blueprint nicht frei | – |
 | Benachrichtigungs-Aktion (optional) | z. B. `notify.mobile_app_mein_telefon`; meldet Sperre, Freigabe und fehlende Daten | – |
 
-Beispiel: Soll 22,5 °C, Komfortband 1,0 K: Sperre über 23,5 °C, Freigabe unter 22,5 °C. Gelesen werden nur die Zustände, keine Attribute. Sind Raum, Soll oder Komfortband 30 min nicht verfügbar, wird freigegeben. Geschrieben wird nur, wenn sich das Select ändern muss. Wer Taktsperre und Übertemperatur-Sperre zusammen nutzt, trägt hier die Taktsperre als andere Sperre ein; endet die Taktsperre, während es noch zu warm ist, setzt dieser Blueprint die Sperre nach 10 s wieder. Ein von Hand gesetztes "An" hebt der Blueprint auf, sobald der Raum unter der Freigabeschwelle liegt; für eine dauerhafte Pause die Automation ausschalten.
+Beispiel: Soll 22,5 °C, Komfortband 1,0 K: Sperre über 23,5 °C, Freigabe unter 22,5 °C. Gelesen werden nur die Zustände, keine Attribute. Sind Raum, Soll oder Komfortband 30 min nicht verfügbar, wird freigegeben. Geschrieben wird nur, wenn sich das Select bzw. der Schalter ändern muss. Wer Taktsperre und Übertemperatur-Sperre zusammen nutzt, trägt hier die Taktsperre als andere Sperre ein; endet die Taktsperre, während es noch zu warm ist, setzt dieser Blueprint die Sperre nach 10 s wieder. Ein von Hand gesetztes "An" hebt der Blueprint auf, sobald der Raum unter der Freigabeschwelle liegt; für eine dauerhafte Pause die Automation ausschalten.
 
 ### Inbetriebnahme
 
@@ -216,6 +216,26 @@ Beispiel: Soll 22,5 °C, Komfortband 1,0 K: Sperre über 23,5 °C, Freigabe unte
 3. "Aktiv" einschalten. Zur nächsten vollen Stunde schreibt der Blueprint den ersten Wert.
 4. Läuft die Regelung stabil, bei Bedarf "Taktsperre aktiv" einschalten.
 5. Zurück zur Kurve der Wärmepumpe: "Aktiv" aus.
+
+### Beispiel Rotex HPSU (Daikin Heat Pump Control)
+
+Mit der Integration [Daikin Heat Pump Control](https://github.com/wrfz/daikin-heat-pump-control). Die Entity-IDs hängen von Gerätename und Bereich ab, deshalb hier die Namen der Entitäten am Gerät "Daikin CAN".
+
+| Blueprint-Eingang | Entität |
+| --- | --- |
+| Sollwert-Entitäten | Number "T-Vorlauf Tag" und "T-Vorlauf Nacht" |
+| Select der Heizkreis-Funktion | Select "HK-Funktion" (Optionen `fixed` / `weather_dependent`; die Standards "Fest" / "Witterungsgeführt" werden automatisch umgesetzt) |
+| Select an der Wärmepumpe (Taktsperre, Übertemperatur-Sperre) | Schalter "Raumthermostat" (an = Sperre) |
+| Select der Betriebsart (Heizgrenze) | Select "Betriebsmodus" (Optionen `heating` / `summer`; "Heizen" / "Sommer" werden automatisch umgesetzt) |
+
+| Integrations-Einstellung | Entität |
+| --- | --- |
+| Kompressorstatus | Binary-Sensor "Verdichter" |
+| Betriebsart | Sensor "Betriebsart" (Zustände `hot_water`, `defrosting`; werden ohne Änderung der Standardwerte erkannt) |
+| Warmwasser-Ventil | Sensor "Bypassventil" (%) |
+| Wärmemengenzähler | Sensor "Energie Heizung" |
+
+Selects und Enum-Sensoren dieser Integration haben englische Schlüssel als Zustand (`heating`, `hot_water` …); "Heizen", "Warmwasserbereitung" usw. sind nur die Anzeige. Eigene Automationen, die auf den deutschen Text prüfen, beim Umstieg anpassen. Schreibvorgänge bestätigt die Integration per Rückmeldung der RoCon und meldet sonst einen Fehler; der Blueprint schreibt dann die übrigen Sollwerte trotzdem und versucht es zur nächsten Stunde erneut.
 
 ### Beispiel Rotex HPSU (ESPHome HPSU CAN)
 

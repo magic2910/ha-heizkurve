@@ -3,8 +3,10 @@ blueprint:
   description: >
     Pausiert die Heizung, wenn es im Haus zu warm ist: Liegt die Raumtemperatur
     länger als die Verzögerung über **Soll + Komfortband**, stellt der Blueprint
-    ein Select der Wärmepumpe auf die Sperr-Option (Rotex HPSU:
-    select.hpsu_can_raum_thermostat auf "An"). Fällt die Raumtemperatur unter
+    ein Select der Wärmepumpe auf die Sperr-Option oder schaltet einen Schalter
+    ein (Rotex HPSU: Schalter "Raumthermostat" der Integration Daikin Heat Pump
+    Control, bzw. select.hpsu_can_raum_thermostat auf "An" beim bisherigen
+    ESPHome). Fällt die Raumtemperatur unter
     **Soll + Freigabe-Offset** (Standard 0 K, also unter das Soll) und ist die
     Mindest-Sperrdauer um, stellt er zurück.
 
@@ -16,13 +18,14 @@ blueprint:
     Komfortband) und genauso mit eigenen Entitäten.
 
 
-    Absicherung: Geschrieben wird nur, wenn sich das Select wirklich ändern muss.
+    Absicherung: Geschrieben wird nur, wenn sich das Select bzw. der Schalter
+    wirklich ändern muss.
     Sind Raum, Soll oder Komfortband 30 min nicht verfügbar, wird freigegeben
     (lieber heizen als auskühlen). Solange eine andere Sperre (z. B. die
     Taktsperre) aktiv ist, gibt dieser Blueprint nicht frei.
 
 
-    Rotex HPSU: "An" bedeutet ohne Kontakt an J16 laut RoCon-Anleitung "keine
+    Rotex HPSU: Raumthermostat an bedeutet ohne Kontakt an J16 laut RoCon-Anleitung "keine
     Wärmeanforderung". Der Heizkreis pausiert, Warmwasser und Frostschutz sind
     nicht betroffen. Hängt an J16 ein echter Raumthermostat, diesen Blueprint
     nicht verwenden.
@@ -82,21 +85,24 @@ blueprint:
       name: Wärmepumpe
       input:
         target_select:
-          name: Select an der Wärmepumpe
+          name: Select oder Schalter an der Wärmepumpe
           description: >
-            Select, das die Wärmeanforderung sperrt. Rotex HPSU:
-            select.hpsu_can_raum_thermostat (Optionen "Aus" / "An").
+            Select oder Schalter, der die Wärmeanforderung sperrt. Rotex HPSU:
+            Schalter "Raumthermostat" (Daikin Heat Pump Control) oder
+            select.hpsu_can_raum_thermostat (bisheriges ESPHome, Optionen
+            "Aus" / "An"). Ein Schalter wird während der Sperre eingeschaltet,
+            die Optionen unten gelten nur für ein Select.
           selector:
             entity:
-              domain: select
+              domain: [select, switch]
         lock_option:
-          name: Option während der Sperre
+          name: Option während der Sperre (nur Select)
           description: Rotex HPSU "An" (Raumthermostat ausgewertet, J16 offen = keine Wärmeanforderung).
           default: An
           selector:
             text:
         normal_option:
-          name: Option nach der Sperre
+          name: Option nach der Sperre (nur Select)
           description: Rotex HPSU "Aus".
           default: Aus
           selector:
@@ -150,7 +156,7 @@ blueprint:
         other_lock:
           name: Andere Sperre
           description: >
-            Binary-Sensor einer anderen Sperre, die dasselbe Select nutzt, z. B.
+            Binary-Sensor einer anderen Sperre, die dasselbe Select bzw. denselben Schalter nutzt, z. B.
             "Taktsperre" der Integration Heizkurve. Solange er an ist, gibt dieser
             Blueprint nicht frei. Endet die andere Sperre und ist es noch zu warm,
             wird die Sperre nach 10 s wieder gesetzt.
@@ -225,6 +231,7 @@ variables:
   min_lock: !input min_lock
   other_lock: !input other_lock
   notify_action: !input notify_action
+  is_switch: "{{ target_select.startswith('switch.') }}"
 
 actions:
   # Andere Sperre endete: deren Blueprint stellt gerade zurück, danach neu bewerten.
@@ -245,7 +252,7 @@ actions:
         {{ ([target + release_offset | float, target + band - 0.1] | min) | round(2)
            if data_ok else none }}
       select_ok: "{{ has_value(target_select) }}"
-      locked: "{{ is_state(target_select, lock_option) }}"
+      locked: "{{ is_state(target_select, 'on' if is_switch else lock_option) }}"
       locked_min: >
         {{ ((now() - states[target_select].last_changed).total_seconds() / 60) | round(1)
            if states[target_select] is not none else 0 }}
@@ -258,11 +265,19 @@ actions:
               {{ trigger.id == 'missing' and select_ok and locked
                  and not other_active and not data_ok }}
         sequence:
-          - action: select.select_option
-            target:
-              entity_id: "{{ target_select }}"
-            data:
-              option: "{{ normal_option }}"
+          - if:
+              - condition: template
+                value_template: "{{ is_switch }}"
+            then:
+              - action: switch.turn_off
+                target:
+                  entity_id: "{{ target_select }}"
+            else:
+              - action: select.select_option
+                target:
+                  entity_id: "{{ target_select }}"
+                data:
+                  option: "{{ normal_option }}"
           - if:
               - condition: template
                 value_template: "{{ notify_action | length > 0 }}"
@@ -282,11 +297,19 @@ actions:
               {{ select_ok and not locked and data_ok and room > lock_above
                  and trigger.id in ['warm', 'start', 'other_off'] }}
         sequence:
-          - action: select.select_option
-            target:
-              entity_id: "{{ target_select }}"
-            data:
-              option: "{{ lock_option }}"
+          - if:
+              - condition: template
+                value_template: "{{ is_switch }}"
+            then:
+              - action: switch.turn_on
+                target:
+                  entity_id: "{{ target_select }}"
+            else:
+              - action: select.select_option
+                target:
+                  entity_id: "{{ target_select }}"
+                data:
+                  option: "{{ lock_option }}"
           - if:
               - condition: template
                 value_template: "{{ notify_action | length > 0 }}"
@@ -307,11 +330,19 @@ actions:
               {{ select_ok and locked and not other_active and data_ok
                  and room < release_below and locked_min >= min_lock | float }}
         sequence:
-          - action: select.select_option
-            target:
-              entity_id: "{{ target_select }}"
-            data:
-              option: "{{ normal_option }}"
+          - if:
+              - condition: template
+                value_template: "{{ is_switch }}"
+            then:
+              - action: switch.turn_off
+                target:
+                  entity_id: "{{ target_select }}"
+            else:
+              - action: select.select_option
+                target:
+                  entity_id: "{{ target_select }}"
+                data:
+                  option: "{{ normal_option }}"
           - if:
               - condition: template
                 value_template: "{{ notify_action | length > 0 }}"

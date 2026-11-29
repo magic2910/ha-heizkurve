@@ -2,12 +2,13 @@ blueprint:
   name: Heizkurve – Taktsperre an Wärmepumpe
   description: >
     Überträgt die Taktsperre der Integration Heizkurve auf die Wärmepumpe:
-    Während der Sperre wird ein Select auf die Sperr-Option gestellt, danach
-    zurück. Die Entscheidung, wann gesperrt wird, trifft die Integration
-    (Schalter "Taktsperre aktiv" und "Aktiv" müssen an sein).
-    Rotex HPSU: select.hpsu_can_raum_thermostat auf "An" bedeutet ohne Kontakt
-    an J16 laut RoCon-Anleitung "keine Wärmeanforderung"; Warmwasser ist nicht
-    betroffen.
+    Während der Sperre wird ein Select auf die Sperr-Option gestellt bzw. ein
+    Schalter eingeschaltet, danach zurück. Die Entscheidung, wann gesperrt wird,
+    trifft die Integration (Schalter "Taktsperre aktiv" und "Aktiv" müssen an sein).
+    Rotex HPSU: Raumthermostat an (Daikin Heat Pump Control: Schalter
+    "Raumthermostat"; bisheriges ESPHome: select.hpsu_can_raum_thermostat auf "An")
+    bedeutet ohne Kontakt an J16 laut RoCon-Anleitung "keine Wärmeanforderung";
+    Warmwasser ist nicht betroffen.
   domain: automation
   source_url: https://github.com/magic2910/ha-heizkurve/blob/main/blueprints/automation/heizkurve/taktsperre.yaml
   homeassistant:
@@ -22,18 +23,21 @@ blueprint:
             - integration: heizkurve
               domain: binary_sensor
     target_select:
-      name: Select an der Wärmepumpe
-      description: Rotex HPSU select.hpsu_can_raum_thermostat.
+      name: Select oder Schalter an der Wärmepumpe
+      description: >
+        Rotex HPSU: Schalter "Raumthermostat" (Daikin Heat Pump Control) oder
+        select.hpsu_can_raum_thermostat (bisheriges ESPHome). Ein Schalter wird
+        während der Sperre eingeschaltet, die Optionen unten gelten nur für ein Select.
       selector:
         entity:
-          domain: select
+          domain: [select, switch]
     lock_option:
-      name: Option während der Sperre
+      name: Option während der Sperre (nur Select)
       default: An
       selector:
         text:
     normal_option:
-      name: Option nach der Sperre
+      name: Option nach der Sperre (nur Select)
       default: Aus
       selector:
         text:
@@ -60,6 +64,8 @@ variables:
   lock_option: !input lock_option
   normal_option: !input normal_option
   notify_action: !input notify_action
+  is_switch: "{{ target_select.startswith('switch.') }}"
+  locked: "{{ is_state(target_select, 'on' if is_switch else lock_option) }}"
 
 actions:
   - if:
@@ -68,13 +74,21 @@ actions:
     then:
       - if:
           - condition: template
-            value_template: "{{ not is_state(target_select, lock_option) }}"
+            value_template: "{{ not locked }}"
         then:
-          - action: select.select_option
-            target:
-              entity_id: "{{ target_select }}"
-            data:
-              option: "{{ lock_option }}"
+          - if:
+              - condition: template
+                value_template: "{{ is_switch }}"
+            then:
+              - action: switch.turn_on
+                target:
+                  entity_id: "{{ target_select }}"
+            else:
+              - action: select.select_option
+                target:
+                  entity_id: "{{ target_select }}"
+                data:
+                  option: "{{ lock_option }}"
           - if:
               - condition: template
                 value_template: "{{ notify_action | length > 0 }}"
@@ -91,10 +105,18 @@ actions:
       # Nur zurückstellen, was die Sperre gesetzt hat.
       - if:
           - condition: template
-            value_template: "{{ is_state(target_select, lock_option) }}"
+            value_template: "{{ locked }}"
         then:
-          - action: select.select_option
-            target:
-              entity_id: "{{ target_select }}"
-            data:
-              option: "{{ normal_option }}"
+          - if:
+              - condition: template
+                value_template: "{{ is_switch }}"
+            then:
+              - action: switch.turn_off
+                target:
+                  entity_id: "{{ target_select }}"
+            else:
+              - action: select.select_option
+                target:
+                  entity_id: "{{ target_select }}"
+                data:
+                  option: "{{ normal_option }}"

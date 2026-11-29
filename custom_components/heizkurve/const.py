@@ -28,6 +28,12 @@ DEFAULT_ABS_MIN_FLOW = 25.0
 DEFAULT_ABS_MAX_FLOW = 45.0
 DEFAULT_MODE_DHW = "Warmwasserbereitung"
 DEFAULT_MODE_DEFROST = "Abtauen"
+# Operating-state values that always count, besides the configured value:
+# the state keys of Daikin Heat Pump Control and the labels of the previous
+# ESPHome components (Rotex HPSU), so that switching between them needs no
+# change of the options.
+MODE_DHW_ALIASES = frozenset({"hot_water", "Warmwasserbereitung"})
+MODE_DEFROST_ALIASES = frozenset({"defrosting", "Abtauen"})
 # Valve position above this (percent) means hot water.
 DHW_VALVE_THRESHOLD = 50.0
 
