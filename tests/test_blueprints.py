@@ -182,7 +182,10 @@ async def test_write_blueprint_minimal_inputs(hass: HomeAssistant) -> None:
     assert selects == []
 
 
-async def test_write_blueprint_waits_after_start(hass: HomeAssistant) -> None:
+async def test_write_blueprint_waits_after_start(hass: HomeAssistant, freezer) -> None:
+    # Fixed clock: the 5 minute wait must not cross a full hour, where the
+    # interval trigger would write once more.
+    freezer.move_to(dt_util.now().replace(hour=12, minute=10, second=0, microsecond=0))
     _heat_pump(hass)
     hass.states.async_set("switch.heizkurve_active", "on")
     hass.states.async_set("select.hk_funktion", "Fest")
