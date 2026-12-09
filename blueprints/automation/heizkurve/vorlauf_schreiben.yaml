@@ -3,8 +3,8 @@ blueprint:
   description: >
     Schreibt den Vorlauf-Sollwert der Integration Heizkurve in die Sollwert-Entitäten
     deiner Wärmepumpe, aber nur solange der Schalter "Aktiv" der Integration an ist.
-    Geschrieben wird stündlich und nur, wenn sich der Wert um mindestens die
-    Mindeständerung unterscheidet. Optional: Betriebsart der Wärmepumpe beim
+    Geschrieben wird stündlich (oder alle 2, 3, 4 oder 6 Stunden) und nur, wenn
+    sich der Wert um mindestens die Mindeständerung unterscheidet. Optional: Betriebsart der Wärmepumpe beim
     Aktivieren und Deaktivieren umschalten, Push-Nachricht bei Störung und die
     Heizgrenze der Integration auf die Wärmepumpe übertragen.
   domain: automation
@@ -58,9 +58,31 @@ blueprint:
               step: 0.1
               unit_of_measurement: K
               mode: box
+        write_interval:
+          name: Schreibintervall
+          description: >
+            Wie oft der Sollwert geprüft und bei Bedarf geschrieben wird. Bei
+            mehreren Stunden wird zu den durch das Intervall teilbaren Uhrzeiten
+            geschrieben (alle 2 Stunden: 0, 2, 4 … Uhr). Für eine träge
+            Fußbodenheizung reichen 2 Stunden; das spart Schreibzugriffe.
+          default: "*"
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: Stündlich
+                  value: "*"
+                - label: Alle 2 Stunden
+                  value: "/2"
+                - label: Alle 3 Stunden
+                  value: "/3"
+                - label: Alle 4 Stunden
+                  value: "/4"
+                - label: Alle 6 Stunden
+                  value: "/6"
         write_minute:
           name: Minute zum Schreiben
-          description: Geschrieben wird stündlich zu dieser Minute.
+          description: Geschrieben wird zu dieser Minute der Stunde.
           default: 0
           selector:
             number:
@@ -174,6 +196,7 @@ max: 5
 
 triggers:
   - trigger: time_pattern
+    hours: !input write_interval
     minutes: !input write_minute
     id: interval
   - trigger: state
@@ -345,7 +368,7 @@ actions:
                     # Neuere Integrationen (z. B. Daikin Heat Pump Control) melden
                     # einen Fehler, wenn die Wärmepumpe den Wert nicht bestätigt.
                     # Dann trotzdem die übrigen Ziele schreiben; der Fehler steht im
-                    # Trace und im Log, in der nächsten Stunde wird erneut geschrieben.
+                    # Trace und im Log, beim nächsten Intervall wird erneut geschrieben.
                     - action: number.set_value
                       target:
                         entity_id: "{{ repeat.item }}"

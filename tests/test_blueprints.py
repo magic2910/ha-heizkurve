@@ -485,3 +485,41 @@ async def test_overheat_blueprint_with_switch(hass: HomeAssistant, freezer) -> N
     _rooms(hass, "22.4")
     await hass.async_block_till_done()
     assert len(on) == 1 and len(off) == 1
+
+
+@pytest.mark.parametrize(
+    ("interval", "written_at"),
+    [("*", [13, 14, 15, 16]), ("/2", [14, 16])],
+)
+async def test_write_blueprint_interval(
+    hass: HomeAssistant, freezer, interval: str, written_at: list[int]
+) -> None:
+    _heat_pump(hass)
+    hass.states.async_set("select.hk_funktion", "Fest")
+    numbers = async_mock_service(hass, "number", "set_value")
+    start = dt_util.now().replace(hour=12, minute=30, second=0, microsecond=0)
+    freezer.move_to(start)
+    inputs = {key: WRITE_INPUTS[key] for key in ("setpoint", "active_switch")}
+    await _setup(
+        hass,
+        "vorlauf_schreiben.yaml",
+        {**inputs, "targets": ["number.vl_nacht"], "write_interval": interval},
+    )
+    hass.states.async_set("switch.heizkurve_active", "on")
+    await hass.async_block_till_done()
+
+    # Each full hour the setpoint has moved by 1 K; it is only written in
+    # the hours that match the interval.
+    hours = []
+    for hour in range(13, 17):
+        value = round(26.3 + (hour - 12), 1)
+        hass.states.async_set("sensor.heizkurve_flow_setpoint", str(value))
+        count = len(numbers)
+        now = start.replace(hour=hour, minute=0)
+        freezer.move_to(now)
+        async_fire_time_changed(hass, now)
+        await hass.async_block_till_done()
+        if len(numbers) > count:
+            assert numbers[-1].data["value"] == value
+            hours.append(hour)
+    assert hours == written_at
